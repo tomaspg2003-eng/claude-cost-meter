@@ -26,15 +26,28 @@ const PRICING = {
   "claude-opus-4-8":            { input: 5.00,  output: 25.00, cacheWrite: 6.25,  cacheRead: 0.50 },
   "claude-opus-4-7":            { input: 5.00,  output: 25.00, cacheWrite: 6.25,  cacheRead: 0.50 },
   "claude-opus-4-6":            { input: 5.00,  output: 25.00, cacheWrite: 6.25,  cacheRead: 0.50 },
+  // Sonnet 5: intro pricing ($2/$10 per MTok) is active through 2026-08-31.
+  // Reverts to standard $3/$15 (same as Sonnet 4.6) after that date — update
+  // this entry then, or the meter will undercount going forward.
+  "claude-sonnet-5":            { input: 2.00,  output: 10.00, cacheWrite: 2.50,  cacheRead: 0.20 },
   "claude-sonnet-4-6":          { input: 3.00,  output: 15.00, cacheWrite: 3.75,  cacheRead: 0.30 },
   // Haiku: generic entry BEFORE date-suffixed so startsWith() matches correctly
   "claude-haiku-4-5":           { input: 1.00,  output: 5.00,  cacheWrite: 1.25,  cacheRead: 0.10 },
   "claude-haiku-4-5-20251001":  { input: 1.00,  output: 5.00,  cacheWrite: 1.25,  cacheRead: 0.10 },
-  // Bare-name aliases (Claude Code uses these short IDs in some contexts)
-  "sonnet":                     { input: 3.00,  output: 15.00, cacheWrite: 3.75,  cacheRead: 0.30 },
+  // Bare-name aliases (Claude Code uses these short IDs in some contexts).
+  // ASSUMPTION: bare "sonnet" reflects whatever Sonnet model is Claude Code's
+  // current default (today: Sonnet 5). This is not guaranteed by the API —
+  // if Anthropic ships another Sonnet release before the intro-pricing
+  // cutoff below, re-check whether this alias still points at the right price.
+  "sonnet":                     { input: 2.00,  output: 10.00, cacheWrite: 2.50,  cacheRead: 0.20 },
   "haiku":                      { input: 1.00,  output: 5.00,  cacheWrite: 1.25,  cacheRead: 0.10 },
 };
 const FALLBACK = { input: 3.00, output: 15.00, cacheWrite: 3.75, cacheRead: 0.30 };
+
+// Runtime tripwire for the Sonnet 5 intro-pricing cutoff (see PRICING comment
+// above). Without this, the meter would silently keep undercounting Sonnet 5
+// costs by ~33% after the cutoff date with no visible signal.
+const SONNET5_INTRO_CUTOFF = "2026-08-31";
 
 const STATE_DIR = path.join(os.homedir(), ".claude", "cost_meter");
 
@@ -49,6 +62,31 @@ function getPricing(model) {
   // Unknown model — log to stderr so users can report it and we add pricing
   process.stderr.write(`[cost_tracker] Unknown model "${model}" — using Sonnet 4.6 fallback pricing. Update PRICING in cost_tracker.js if incorrect.\n`);
   return FALLBACK;
+}
+
+// Only warns when: (a) the cutoff has passed, (b) either the model-specific
+// or bare-alias entry still carries intro pricing (covers the case where one
+// was updated by hand and the other forgotten), (c) this session actually
+// used Sonnet 5 — no point warning on an Opus/Haiku session, and (d) it
+// hasn't already warned today (throttled via a sentinel file), so a public
+// install with hundreds of Stop events/day doesn't spam stderr forever.
+function checkSonnet5PricingCutoff(today, model) {
+  if (today <= SONNET5_INTRO_CUTOFF) return;
+  if (!model || !(model === "claude-sonnet-5" || model.startsWith("claude-sonnet-5") || model === "sonnet")) return;
+  const stillIntro = PRICING["claude-sonnet-5"].input === 2.00 || PRICING["sonnet"].input === 2.00;
+  if (!stillIntro) return;
+
+  const sentinelPath = path.join(STATE_DIR, ".sonnet5_cutoff_warned");
+  try {
+    if (fs.readFileSync(sentinelPath, "utf8").trim() === today) return; // already warned today
+  } catch { /* no sentinel yet — fall through and warn */ }
+
+  process.stderr.write(
+    `[cost_tracker] WARNING: Sonnet 5 intro-pricing cutoff (${SONNET5_INTRO_CUTOFF}) has passed — ` +
+    `update the "claude-sonnet-5" and "sonnet" entries in PRICING to standard rates ($3/$15/$3.75/$0.30) ` +
+    `or costs will be undercounted.\n`
+  );
+  try { fs.mkdirSync(STATE_DIR, { recursive: true }); fs.writeFileSync(sentinelPath, today); } catch { /* best-effort */ }
 }
 
 function calcCost({ input, output, cacheWrite, cacheRead }, p) {
@@ -192,6 +230,8 @@ async function main() {
   const totals  = await parseTranscript(transcriptPath);
   const pricing = getPricing(totals.model);
   const costUsd = calcCost(totals, pricing);
+
+  checkSonnet5PricingCutoff(today, totals.model);
 
   writeAtomic(statePath, {
     sessionId,

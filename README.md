@@ -11,9 +11,9 @@ Click the icon to see a per-session breakdown:
 ```
 Today: $0.18  (3 sessions)
 ──────────────────────────────────────────────
-  Obsidian Atomic Brain       64.2k    $0.12  [sonnet-4-6]
-  Nucleo BOS                  28.1k    $0.04  [sonnet-4-6]
-  korteza                     15.3k    $0.02  [sonnet-4-6]
+  my-project                  64.2k    $0.12  [sonnet-4-6]
+  client-app                  28.1k    $0.04  [sonnet-4-6]
+  side-project                15.3k    $0.02  [sonnet-4-6]
 ──────────────────────────────────────────────
 ⟳ Updates every 2 s
 Quit
@@ -57,15 +57,29 @@ Removes the LaunchAgent, kills the running app, and removes the hooks from `~/.c
 
 ## Pricing
 
-Prices are hardcoded in `hooks/cost_tracker.js` and match Anthropic's published rates:
+Prices are hardcoded in `hooks/cost_tracker.js` — Anthropic does not expose a public
+pricing API, so this table has to be kept in sync manually when rates change or new
+models launch.
 
 | Model | Input | Output | Cache Write | Cache Read |
 |---|---|---|---|---|
+| claude-fable-5 | $10.00/M | $50.00/M | $12.50/M | $1.00/M |
+| claude-opus-4-8 / 4-7 / 4-6 | $5.00/M | $25.00/M | $6.25/M | $0.50/M |
+| claude-sonnet-5 | $2.00/M (intro, through 2026-08-31) | $10.00/M | $2.50/M | $0.20/M |
 | claude-sonnet-4-6 | $3.00/M | $15.00/M | $3.75/M | $0.30/M |
-| claude-opus-4-8 | $15.00/M | $75.00/M | $18.75/M | $1.50/M |
-| claude-haiku-4-5 | $0.80/M | $4.00/M | $1.00/M | $0.08/M |
+| claude-haiku-4-5 | $1.00/M | $5.00/M | $1.25/M | $0.10/M |
 
-Update the `PRICING` object in `cost_tracker.js` if prices change.
+**No auto-update.** There's no official Anthropic endpoint that returns current
+pricing, so this tool can't self-update prices or auto-add new models. What it does
+instead: if a session uses a model that isn't in the `PRICING` table, it falls back to
+Sonnet 4.6 rates **and logs a warning to stderr** (see `~/.claude/cost_meter/app.log`)
+— so you know when a number might be wrong, instead of it failing silently. If you see
+that warning, or if a model's pricing changes, update the `PRICING` object in
+`cost_tracker.js` by hand.
+
+**Sanity-checking the numbers.** If a cost looks off, cross-check it against Claude
+Code's own `/cost` command for the same session — that uses Anthropic's live billing
+data and is the most reliable ground truth available.
 
 ## State files
 
@@ -85,7 +99,7 @@ Each session writes a JSON file to `~/.claude/cost_meter/`:
     "cacheRead": 54321,
     "total": 65023
   },
-  "cost": 0.018432,
+  "cost": 0.061882,
   "updatedAt": 1782571363
 }
 ```
