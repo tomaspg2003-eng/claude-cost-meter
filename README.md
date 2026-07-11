@@ -35,7 +35,7 @@ Quit
 ## Install
 
 ```bash
-git clone https://github.com/YOUR_HANDLE/claude-cost-meter
+git clone https://github.com/tomaspg2003-eng/claude-cost-meter
 cd claude-cost-meter
 chmod +x install.sh uninstall.sh
 ./install.sh
